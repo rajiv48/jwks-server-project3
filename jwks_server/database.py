@@ -1,4 +1,3 @@
-
 """SQLite database initialization and connection management."""
 
 import sqlite3
@@ -23,10 +22,9 @@ def initialize_database(db_path=DB_PATH):
     try:
         connection.executescript("""
             CREATE TABLE IF NOT EXISTS keys (
-                kid TEXT PRIMARY KEY,
-                encrypted_key BLOB NOT NULL,
-                nonce BLOB NOT NULL,
-                expires_at INTEGER NOT NULL
+                kid INTEGER PRIMARY KEY AUTOINCREMENT,
+                key BLOB NOT NULL,
+                exp INTEGER NOT NULL
             );
 
             CREATE TABLE IF NOT EXISTS users (

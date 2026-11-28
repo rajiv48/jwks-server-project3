@@ -1,6 +1,6 @@
-
 """Automated tests for Project 3 functionality."""
 
+import time
 import uuid
 from contextlib import closing
 from types import SimpleNamespace
@@ -73,18 +73,28 @@ def test_encrypted_key_persistence(store, clock):
 def test_private_keys_are_encrypted_in_database(store):
     with closing(get_connection(store._db_path)) as connection:
         rows = connection.execute(
-            "SELECT encrypted_key, nonce FROM keys"
+            "SELECT kid, key, exp FROM keys"
         ).fetchall()
 
     assert len(rows) == 2
 
     for row in rows:
-        assert b"PRIVATE KEY" not in row["encrypted_key"]
-        assert len(row["nonce"]) == 12
+        encrypted_blob = row["key"]
+
+        assert isinstance(row["kid"], int)
+        assert isinstance(row["exp"], int)
+        assert isinstance(encrypted_blob, bytes)
+
+        assert b"PRIVATE KEY" not in encrypted_blob
+
+        nonce = encrypted_blob[:12]
+        ciphertext = encrypted_blob[12:]
+
+        assert len(nonce) == 12
 
         decrypted = decrypt_private_key(
-            row["encrypted_key"],
-            row["nonce"],
+            ciphertext,
+            nonce,
         )
 
         assert b"BEGIN PRIVATE KEY" in decrypted
@@ -99,6 +109,50 @@ def test_database_tables_exist(store):
     tables = {row["name"] for row in rows}
 
     assert {"keys", "users", "auth_logs"} <= tables
+
+
+def test_keys_table_schema(store):
+    """Verify the expected SQLite key storage schema."""
+
+    with closing(get_connection(store._db_path)) as connection:
+        rows = connection.execute(
+            "PRAGMA table_info(keys)"
+        ).fetchall()
+
+    columns = {
+        row["name"]: row["type"]
+        for row in rows
+    }
+
+    assert columns == {
+        "kid": "INTEGER",
+        "key": "BLOB",
+        "exp": "INTEGER",
+    }
+
+
+def test_key_cache_reuses_loaded_keys(store, monkeypatch):
+    """Verify that key retrieval does not repeatedly load SQLite."""
+
+    original = store.active_key()
+
+    def unexpected_database_load():
+        pytest.fail("Cached keys should not be reloaded")
+
+    monkeypatch.setattr(
+        store,
+        "_load_keys",
+        unexpected_database_load,
+    )
+
+    for _ in range(10):
+        cached = store.active_key()
+
+        assert cached.kid == original.kid
+        assert cached.private_key is original.private_key
+
+    assert store.unexpired_keys()
+    assert store.expired_key() is not None
 
 
 # User registration tests
@@ -322,21 +376,39 @@ def test_auth_rate_limit_rejection(client, store, monkeypatch):
         SimpleNamespace(monotonic=lambda: 100.0),
     )
 
-    # First ten requests should succeed.
     for _ in range(10):
         response = client.post("/auth")
         assert response.status_code == 200
 
-    # Eleventh request should be rejected.
     response = client.post("/auth")
 
     assert response.status_code == 429
     assert response.headers["Retry-After"] == "1"
 
-    # Only successful requests should be logged.
     with closing(get_connection(store._db_path)) as connection:
         count = connection.execute(
             "SELECT COUNT(*) FROM auth_logs"
         ).fetchone()[0]
 
     assert count == 10
+
+
+def test_auth_rate_limit_real_time(client):
+    """Verify rate limiting with real sequential HTTP requests."""
+
+    start = time.monotonic()
+
+    responses = []
+
+    for _ in range(11):
+        response = client.post("/auth")
+        responses.append(response.status_code)
+
+    elapsed = time.monotonic() - start
+
+    print(f"\nAuthentication request time: {elapsed:.4f}s")
+    print(f"HTTP responses: {responses}")
+
+    assert elapsed < 1.0
+    assert responses.count(200) == 10
+    assert responses.count(429) == 1

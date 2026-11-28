@@ -210,3 +210,14 @@ Tests cover encryption, database persistence, JWT generation, key rotation, user
 ## Academic Purpose
 
 Developed for CSCE 3550 at the University of North Texas to demonstrate secure key management, cryptographic storage, database security, and REST API development.
+
+
+## Project Results
+
+### Gradebot Results
+
+![Gradebot Results](Khanal-Rajiv-Project3-Gradebot.png)
+
+### Automated Test Coverage
+
+![Test Coverage](Project3-Test-Coverage.png)
